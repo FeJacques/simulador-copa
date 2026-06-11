@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(python --version; python -c \"import numpy, scipy, pandas; print\\('numpy:', numpy.__version__, 'scipy:', scipy.__version__, 'pandas:', pandas.__version__\\)\")",
+      "PowerShell(py *)",
+      "PowerShell(Get-ChildItem \"C:\\\\Users\\\\morae\\\\AppData\\\\Local\" | Where-Object { $_.Name -match \"python|conda|anaconda|miniconda\" } | Select-Object Name, FullName)",
+      "PowerShell(winget install *)",
+      "PowerShell($PYTHON = \"C:\\\\Users\\\\morae\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python312\\\\python.exe\"; & $PYTHON --version; & $PYTHON -m pip install numpy scipy pandas --quiet; Write-Host \"Pacotes instalados com sucesso\")",
+      "PowerShell($PYTHON = \"C:\\\\Users\\\\morae\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python312\\\\python.exe\"; Set-Location \"C:\\\\simulador-copa\"; & $PYTHON src/cli.py calibrar 2>&1)",
+      "PowerShell($PYTHON = \"C:\\\\Users\\\\morae\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python312\\\\python.exe\"; Set-Location \"C:\\\\simulador-copa\"; & $PYTHON -X utf8 src/cli.py calibrar 2>&1)",
+      "PowerShell($PYTHON = \"C:\\\\Users\\\\morae\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python312\\\\python.exe\"; Set-Location \"C:\\\\simulador-copa\"; & $PYTHON -X utf8 src/cli.py prever Brasil Marrocos 2>&1)"
+    ]
+  }
+}
