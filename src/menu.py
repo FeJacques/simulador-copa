@@ -29,6 +29,10 @@ from simulator import (
     format_prediction, format_current_standings,
     format_group_simulation, simulate_groups,
 )
+from odds import (
+    load_odds, save_odds_entry, find_match_odds,
+    implied_probs, BLEND_ALPHA,
+)
 
 MODEL_PATH  = os.path.join(BASE_DIR, "cache", "model.json")
 WC2026_FILE = os.path.join(BASE_DIR, "wc2026_stats.json")
@@ -204,6 +208,10 @@ def _parse_intent(text: str) -> str:
         return "ranking"
     if t in ("6", "calibrar", "recalibrar"):
         return "calibrar"
+    if t in ("7",) or any(kw in t for kw in [
+            "odds", "aposta", "apostas", "mercado", "bet", "bet365",
+            "betano", "odd", "cotação", "cotacao", "bookmaker"]):
+        return "odds"
 
     return "desconhecido"
 
@@ -331,6 +339,7 @@ class SimuladorConversacional:
   [4] Simular fase de grupos (50.000 cenários)
   [5] Ver ranking de força das 48 seleções
   [6] Recalibrar modelo
+  [7] Atualizar odds de mercado (Bet365/Betano)
   [Q] Sair
 """)
         resp = _ask("  Digite o número ou descreva em português → ")
@@ -352,6 +361,8 @@ class SimuladorConversacional:
             self.model = _do_calibrate(verbose=True)
             self._reload()
             _pause()
+        elif intent == "odds":
+            self._flow_odds(resp)
         else:
             # Tentar inferir times no texto → prever
             teams = _extract_two_teams(resp, self._search)
@@ -422,7 +433,8 @@ class SimuladorConversacional:
             except Exception:
                 xg_h = xg_a = None
 
-            print(format_prediction(pred, xg_h, xg_a))
+            odds_entry = find_match_odds(home, away)
+            print(format_prediction(pred, xg_h, xg_a, odds_entry=odds_entry))
 
             # Parâmetros do modelo
             print(f"\n  PARÂMETROS  (ATK = ataque | DEF = defesa | maior = melhor)")
@@ -728,6 +740,165 @@ class SimuladorConversacional:
             self._flow_prever()
         # senão volta ao menu
         return
+
+    # ── Fluxo: ODDS ────────────────────────────────────────────────
+
+    def _flow_odds(self, initial_input: str = ""):
+        while True:
+            _cls()
+            self._header()
+            print("  ODDS DE MERCADO  (prior de calibração)\n")
+
+            entries = load_odds()
+            n_jogados = sum(1 for m in self.schedule if not m["played"])
+
+            if entries:
+                print(f"  Odds cadastradas ({len(entries)}):\n")
+                print(f"  {'Partida':<38} {'1':>6} {'X':>6} {'2':>6}  {'Vig':>5}  Atualizado")
+                print(f"  {'─'*38} {'─'*6} {'─'*6} {'─'*6}  {'─'*5}  {'─'*10}")
+                for e in entries:
+                    mkt = implied_probs(e["odds_h"], e["odds_d"], e["odds_a"])
+                    matchup = f"{e['home']} vs {e['away']}"
+                    upd = e.get("updated", "—")
+                    print(f"  {matchup:<38} {e['odds_h']:>6.2f} {e['odds_d']:>6.2f}"
+                          f" {e['odds_a']:>6.2f}  {mkt['vig_pct']:>4.1f}%  {upd}")
+                print()
+            else:
+                print("  Nenhuma odd cadastrada ainda.\n")
+
+            print("  O que quer fazer?")
+            print("  [1] Inserir/atualizar odds de uma partida")
+            print("  [2] Ver previsão de um jogo com odds")
+            print("  [V] Voltar\n")
+
+            resp = _ask("  → ")
+            t = resp.strip().lower()
+
+            if t in ("v", "voltar", "sair", "q"):
+                return
+            elif t in ("1", "inserir", "atualizar"):
+                self._flow_inserir_odds()
+            elif t in ("2", "prever", "ver"):
+                self._flow_prever("")
+            else:
+                # Tentar interpretar como times
+                teams = _extract_two_teams(resp, self._search)
+                if teams:
+                    self._flow_inserir_odds_times(teams)
+                else:
+                    return
+
+    def _flow_inserir_odds(self):
+        """Solicita partida e odds ao usuário."""
+        _cls()
+        self._header()
+        print("  INSERIR ODDS DE MERCADO\n")
+
+        # Mostrar próximos jogos
+        hoje = __import__("datetime").date.today().isoformat()
+        proximos = [m for m in self.schedule if not m["played"] and m["date"] >= hoje][:12]
+
+        if proximos:
+            print("  Próximas partidas da Copa 2026:\n")
+            opcoes = []
+            for m in proximos:
+                opcoes.append(m)
+                idx = len(opcoes)
+                dt = __import__("datetime").datetime.strptime(
+                    m["date"], "%Y-%m-%d").strftime("%d/%m")
+                city = f" — {m['city']}" if m.get("city") else ""
+                existing = find_match_odds(m["home_team"], m["away_team"])
+                flag = "  ✓" if existing else ""
+                print(f"  [{idx:>2}] {dt}  {m['home_team']} vs {m['away_team']}{city}{flag}")
+            print()
+
+            resp = _ask("  Qual partida? (número ou nomes das seleções) → ")
+            if _parse_intent(resp) == "sair":
+                return
+
+            jogo = None
+            if resp.strip().isdigit():
+                idx = int(resp.strip()) - 1
+                if 0 <= idx < len(opcoes):
+                    jogo = opcoes[idx]
+            if jogo is None:
+                teams = _extract_two_teams(resp, self._search)
+                if teams:
+                    for m in opcoes:
+                        if m["home_team"] in teams or m["away_team"] in teams:
+                            jogo = m
+                            break
+
+            if jogo is None:
+                print("  Partida não identificada.")
+                _pause()
+                return
+
+            home = jogo["home_team"]
+            away = jogo["away_team"]
+        else:
+            # Pedir manualmente
+            home = self._pedir_time("  Seleção da casa → ")
+            if not home:
+                return
+            away = self._pedir_time(f"  Oponente de {home} → ")
+            if not away:
+                return
+
+        self._flow_inserir_odds_times([home, away])
+
+    def _flow_inserir_odds_times(self, teams):
+        """Solicita odds para um par de times específico."""
+        if len(teams) < 2:
+            return
+        home, away = teams[0], teams[1]
+
+        existing = find_match_odds(home, away)
+        if existing:
+            print(f"\n  Odds existentes: {home} vs {away}")
+            print(f"  {existing['odds_h']:.2f} / {existing['odds_d']:.2f}"
+                  f" / {existing['odds_a']:.2f}  ({existing.get('source','?')}"
+                  f"  {existing.get('updated','')})")
+            if not _yn("  Atualizar?"):
+                return
+
+        print(f"\n  Odds decimais para  {home} vs {away}")
+        print("  (formato: 1.85 para odd de 1,85)\n")
+
+        source_inp = _ask("  Fonte (Enter = Bet365) → ").strip()
+        source = source_inp if source_inp else "Bet365"
+
+        oh = self._pedir_numero(f"  Odd vitória {home} (ex: 1.90): ", 1.01, 50.0)
+        if oh is None:
+            return
+        od = self._pedir_numero("  Odd empate (ex: 3.40): ", 1.01, 50.0)
+        if od is None:
+            return
+        oa = self._pedir_numero(f"  Odd vitória {away} (ex: 4.20): ", 1.01, 50.0)
+        if oa is None:
+            return
+
+        mkt = implied_probs(oh, od, oa)
+        print(f"\n  Probs implícitas (vig removida: {mkt['vig_pct']:.1f}%)")
+        print(f"  {home}: {mkt['home']:.1%}  |  Empate: {mkt['draw']:.1%}"
+              f"  |  {away}: {mkt['away']:.1%}")
+
+        if not _yn("\n  Confirmar?"):
+            return
+
+        entry = {
+            "home":    home,
+            "away":    away,
+            "odds_h":  oh,
+            "odds_d":  od,
+            "odds_a":  oa,
+            "source":  source,
+            "updated": __import__("datetime").date.today().isoformat(),
+        }
+        save_odds_entry(entry)
+        print(f"\n  Odds salvas! Na próxima previsão de {home} vs {away}")
+        print(f"  aparecerá a seção de comparação mercado/modelo.")
+        _pause()
 
     # ── Ponto de entrada ───────────────────────────────────────────
 

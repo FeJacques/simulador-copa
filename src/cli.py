@@ -28,6 +28,7 @@ from data_loader import (
     load_matches, load_wc2026_schedule, detect_groups,
     normalize_team, _load_former_names
 )
+from odds import find_match_odds, save_odds_entry, implied_probs, BLEND_ALPHA
 from dixon_coles import DixonColesModel
 from simulator  import (
     format_prediction, format_current_standings,
@@ -171,7 +172,8 @@ def cmd_prever(args):
     except Exception:
         xg_h_as_home = xg_a_as_away = None
 
-    print(format_prediction(pred, xg_h_as_home, xg_a_as_away))
+    odds_entry = find_match_odds(home, away)
+    print(format_prediction(pred, xg_h_as_home, xg_a_as_away, odds_entry=odds_entry))
 
     # Parâmetros do modelo
     print(f"\n  PARÂMETROS DO MODELO")
@@ -267,6 +269,52 @@ def cmd_simular(args):
     print(format_group_simulation(results, groups))
 
 
+def cmd_odds(args):
+    from odds import load_odds
+    print(CABECALHO)
+
+    if args.acao == "listar":
+        entries = load_odds()
+        if not entries:
+            print("Nenhuma odd cadastrada ainda.")
+            print("Use:  copa.bat odds inserir <casa> <fora> <odd_h> <odd_d> <odd_a>")
+            return
+        print(f"  {'Partida':<40} {'1':>6} {'X':>6} {'2':>6}  {'Vig':>5}  {'Fonte'}")
+        print(f"  {'─'*40} {'─'*6} {'─'*6} {'─'*6}  {'─'*5}  {'─'*12}")
+        for e in entries:
+            mkt = implied_probs(e["odds_h"], e["odds_d"], e["odds_a"])
+            matchup = f"{e['home']} vs {e['away']}"
+            src = e.get("source", "—")
+            upd = e.get("updated", "")
+            upd_str = f"  [{upd}]" if upd else ""
+            print(f"  {matchup:<40} {e['odds_h']:>6.2f} {e['odds_d']:>6.2f} {e['odds_a']:>6.2f}"
+                  f"  {mkt['vig_pct']:>4.1f}%  {src}{upd_str}")
+
+    elif args.acao == "inserir":
+        home  = _resolve_team(args.casa)
+        away  = _resolve_team(args.fora)
+        entry = {
+            "home":    home,
+            "away":    away,
+            "odds_h":  args.odd_h,
+            "odds_d":  args.odd_d,
+            "odds_a":  args.odd_a,
+            "source":  getattr(args, "fonte", "Bet365"),
+            "updated": __import__("datetime").date.today().isoformat(),
+        }
+        mkt = implied_probs(args.odd_h, args.odd_d, args.odd_a)
+        save_odds_entry(entry)
+        print(f"Odds salvas: {home} vs {away}")
+        print(f"  Odds: {args.odd_h:.2f} / {args.odd_d:.2f} / {args.odd_a:.2f}")
+        print(f"  Probs implícitas (vig removida: {mkt['vig_pct']:.1f}%)")
+        print(f"  {home} vence: {mkt['home']:.1%}  |  Empate: {mkt['draw']:.1%}"
+              f"  |  {away} vence: {mkt['away']:.1%}")
+        print(f"\nAgora 'copa.bat prever {args.casa} {args.fora}' mostrará a seção de mercado.")
+    else:
+        print(f"Ação desconhecida: {args.acao}")
+        print("Use 'listar' ou 'inserir'.")
+
+
 def cmd_classificacao(args):
     print(CABECALHO)
     model    = _load_model()
@@ -351,6 +399,24 @@ Exemplos:
     # classificacao
     sub.add_parser("classificacao", help="Ranking de força de todas as seleções")
 
+    # odds
+    p_odds = sub.add_parser("odds", help="Gerenciar odds de mercado (prior de calibração)")
+    odds_sub = p_odds.add_subparsers(dest="acao", required=True)
+
+    odds_sub.add_parser("listar", help="Listar todas as odds cadastradas")
+
+    p_oi = odds_sub.add_parser("inserir", help="Inserir/atualizar odds de uma partida")
+    p_oi.add_argument("casa",  metavar="SELEÇÃO_CASA")
+    p_oi.add_argument("fora",  metavar="SELEÇÃO_FORA")
+    p_oi.add_argument("odd_h", metavar="ODD_CASA",   type=float,
+                      help="Odd decimal para vitória da casa  ex: 1.90")
+    p_oi.add_argument("odd_d", metavar="ODD_EMPATE", type=float,
+                      help="Odd decimal para empate  ex: 3.40")
+    p_oi.add_argument("odd_a", metavar="ODD_FORA",   type=float,
+                      help="Odd decimal para vitória do visitante  ex: 4.20")
+    p_oi.add_argument("--fonte", default="Bet365",
+                      help="Fonte das odds (padrão: Bet365)")
+
     args = parser.parse_args()
 
     dispatch = {
@@ -360,6 +426,7 @@ Exemplos:
         "grupos":        cmd_grupos,
         "simular":       cmd_simular,
         "classificacao": cmd_classificacao,
+        "odds":          cmd_odds,
     }
     dispatch[args.comando](args)
 

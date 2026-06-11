@@ -16,7 +16,8 @@ def _bar(p: float, width: int = 24) -> str:
 
 
 def format_prediction(pred: Dict, xg_home: Optional[float] = None,
-                       xg_away: Optional[float] = None) -> str:
+                       xg_away: Optional[float] = None,
+                       odds_entry: Optional[Dict] = None) -> str:
     h = pred["home_team"]
     a = pred["away_team"]
     lh = pred["lambda_home"]
@@ -64,7 +65,13 @@ def format_prediction(pred: Dict, xg_home: Optional[float] = None,
     lines.append(f"  Over 2.5:     {pred['over25']:>5.1%}  │  Under 2.5:  {pred['under25']:>5.1%}")
     lines.append(f"  Ambas marcam: {pred['btts']:>5.1%}  │  Não marcam: {pred['no_btts']:>5.1%}")
 
-    lines.append(sep)
+    # Seção de mercado (odds), se disponível
+    if odds_entry is not None:
+        from odds import format_odds_section
+        lines.append(format_odds_section(h, a, ph, pd, pa, odds_entry))
+    else:
+        lines.append(sep)
+
     return "\n".join(lines)
 
 
